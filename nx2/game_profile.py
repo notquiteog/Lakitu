@@ -170,7 +170,12 @@ MKW = Profile(
     main_base=0x80020000,
     npad_players=1,
     account_users=1,
-    notes="Identity and main's base, checked against a 1.0.0 dump; no other address, offset or key measured yet.",
+    # The renderer's parallel replay on 4 threads: this game records most of a race frame in one command buffer. Measured
+    # on one RTX 5060 Ti (Linux, NVIDIA 615.71.09, i5-13600K) in a Mushroom Cup race, on/off/off/on: 58-59 fps median
+    # against 54-55, the replay thread 0.35 of a core against 0.64. Not measured elsewhere; Ocarina loses a fifth with it
+    # (docs/performance.md), which is why it is this profile's and not the renderer's default. RX_VK_PARALLEL=0 turns it off.
+    vk_parallel=4,
+    notes="Identity and main's base, checked against a 1.0.0 dump; parallel replay on 4 threads (measured in a race).",
 )
 
 DKB = Profile(
