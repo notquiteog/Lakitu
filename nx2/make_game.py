@@ -646,6 +646,36 @@ def game_folders_for_dump(a):
         print("%s: its own game folder %s" % (profile.game, a.out), file=sys.stderr if PREPARE else sys.stdout, flush=True)
 
 
+def copy_for_key(a, work):
+    """(--game-<key>) the copy is the game the launcher asked for: its build id is that key's profile. A copy of another game
+    (or another version) is refused in plain words before anything is built: the launcher's inputs carry no build check"""
+    want = game_profile.GAMES[a.expect_key]
+    bid = dump_build_id(a, work)
+    got = supported_build(bid)
+    if got is not want:
+        what = ("%s %s" % (got.game, got.version_name)) if got else "build %s, which Hookshot does not know" % bid[:8]
+        fail("The copy given for %s is %s. Choose your copy of %s %s (build %s): %s" % (
+            want.game, what, want.game, want.version_name, want.build_id[:8], a.game))
+
+
+def build_each(a):
+    """Several --game-<key> copies (a whole setup): each built in turn by a make_game of its own, with the other arguments
+    as given. The first that fails stops the rest, its message already said"""
+    rest, skip = [], False
+    for arg in sys.argv[1:]:
+        if skip:
+            skip = False
+        elif arg.startswith("--game-"):
+            skip = "=" not in arg
+        else:
+            rest.append(arg)
+    for key, copy in a.game_copies:
+        print("Building %s from %s" % (game_profile.GAMES[key].game, copy), file=sys.stderr if PREPARE else sys.stdout, flush=True)
+        r = subprocess.call(PY + [os.path.abspath(__file__)] + rest + ["--game-%s=%s" % (key, copy)])
+        if r:
+            sys.exit(r)
+
+
 def check(a, work):
     check_windows_sdk(work)   # (first: said in plain words when the game is chosen, not after it has been read)
     check_cpu()
@@ -1370,6 +1400,52 @@ def not_prepared(why, then=FIRST_START):
     print("%s (%s): %s" % (NOT_PREPARED, why, then), flush=True)
 
 
+# (Compile shaders, the builders' and the launcher's choice: compile_shaders= in the game folder's hookshot_options.ini, the
+# number the game reads (gpu/vk/vk_draw.cpp compile_all). All, the default (as before the choice): every shader program, the pipelines the lists name and the predicted
+# ones. Most: without the predicted pipelines, 20-30 % less time; on one measured route it cost nothing in play)
+COMPILE_LEVELS = {"most": 0, "all": 1}
+COMPILE_KEY = "compile_shaders"
+
+
+def options_path(out):
+    return os.path.join(out, "hookshot_options.ini")
+
+
+def folder_compile_level(out):
+    """The Compile shaders choice the folder's hookshot_options.ini holds ("most" or "all"), or None when it holds none"""
+    try:
+        with open(options_path(out), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                key, eq, value = line.strip().partition("=")
+                if eq and key == COMPILE_KEY:
+                    n = int(value) if value.strip().lstrip("-").isdigit() else 0
+                    return next((name for name, v in COMPILE_LEVELS.items() if v == n), "all")
+    except OSError:
+        pass
+    return None
+
+
+def write_compile_level(out, level):
+    """compile_shaders=<n> into the folder's hookshot_options.ini, the file's other lines as they are (the game's menu keeps the
+    line too). A file with only this line still makes the game's first start a first start (gpu/vk/vk_menu.cpp menu_init)"""
+    path = options_path(out)
+    lines = []
+    try:
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
+            lines = [l for l in f.read().splitlines() if l.partition("=")[0].strip() != COMPILE_KEY]
+    except OSError:
+        pass
+    lines.append("%s=%d" % (COMPILE_KEY, COMPILE_LEVELS[level]))
+    with open(path + ".new", "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(path + ".new", path)
+
+
+def compile_level(a, out):
+    """This build's Compile shaders: --compile-shaders, else the folder's own choice, else Most"""
+    return getattr(a, "compile_shaders", None) or (folder_compile_level(out) if out else None) or "all"
+
+
 def prepare_skipped(a, environ=None):
     """Why the build leaves the shaders to the first start, or None: it prepares them"""
     environ = os.environ if environ is None else environ
@@ -2068,10 +2144,18 @@ def parse_args():
                                       "folder has; else the system's with --prepare; else en-US")
     p.add_argument("--check", action="store_true")
     p.add_argument("--game", help="your copy: a .nup file, or a folder with romfs and exefs in it (the same as --nup, or --romfs and --exefs)")
+    # (RecompLauncher's named inputs, one per game: --game-<key>=<copy>. Each copy must be that game's: copy_for_key)
+    for prof, _ in game_profile.known_builds():
+        p.add_argument("--game-" + prof.key, dest="game_" + prof.key, metavar="COPY",
+                       help="your copy of %s (%s): checked to be that game, built into its own folder" % (prof.game, prof.version_name))
     p.add_argument("--prepare", action="store_true", help="for RecompLauncher: no window, progress lines, --out ~/Games/Hookshot unless given")
     p.add_argument("--update", help="a game folder built before: built again from the game files it keeps (the game's update offer)")
     p.add_argument("--no-prepare-shaders", action="store_true",
                    help="leave the shaders' preparation to the game's first start (the builder's \"Prepare shaders now\" unticked)")
+    p.add_argument("--compile-shaders", choices=tuple(COMPILE_LEVELS),
+                   help="what the shaders' preparation builds: most (the default) every shader and the pipelines the lists name; "
+                        "all the predicted pipelines too (about 40%% longer). Kept in the folder's hookshot_options.ini "
+                        "(compile_shaders=), which the game's own preparations follow; not given: the folder's")
     p.add_argument("--log", metavar="FILE", help="also save build output to a UTF-8 file (replaces the file if it exists)")
     # (NVIDIA DLSS, off unless asked: NVIDIA's SDK into HOOKSHOT_NGX_SDK first, under NVIDIA's license. scripts/ngx_sdk.py)
     p.add_argument("--fetch-ngx-sdk", action="store_true", help="download NVIDIA's DLSS SDK into HOOKSHOT_NGX_SDK before the build")
@@ -2091,7 +2175,16 @@ def parse_args():
         a.out = a.out or (os.path.join(os.path.dirname(os.environ["HOOKSHOT_SETUP_BASE"]), "Hookshot")
                           if os.name == "nt" and os.environ.get("HOOKSHOT_BUILDER_PORTABLE") == "1" and
                           os.environ.get("HOOKSHOT_SETUP_BASE") else os.path.join(os.path.expanduser("~"), "Games", "Hookshot"))
-    if a.game:   # (a path from a launcher: said plainly before any folder is made, not as a traceback halfway in)
+    # (--game-<key>: one copy is that game's --game, its key kept to check the copy against; several are built one after
+    # another by main, each in a make_game of its own)
+    a.game_copies = [(prof.key, getattr(a, "game_" + prof.key)) for prof, _ in game_profile.known_builds()
+                     if getattr(a, "game_" + prof.key, None)]
+    a.expect_key = None
+    if a.game_copies and (a.game or a.nup or a.romfs or a.exefs or a.update):
+        fail("Give one copy with --game (or --nup, --romfs and --exefs, or --update), or one --game-<game> per game, not both.")
+    if len(a.game_copies) == 1:
+        a.expect_key, a.game = a.game_copies[0]
+    if a.game and not (len(a.game_copies) > 1):   # (a path from a launcher: said plainly before any folder is made, not as a traceback halfway in)
         if os.path.isdir(a.game):
             a.romfs, a.exefs = os.path.join(a.game, "romfs"), os.path.join(a.game, "exefs")
             if not (os.path.isdir(a.romfs) and os.path.isdir(a.exefs)):
@@ -2201,6 +2294,10 @@ def main(a=None):
     if os.name == "nt":   # (the PC kept awake while this runs: a build is 45 minutes, and sleep stopped it)
         import ctypes
         ctypes.WinDLL("kernel32").SetThreadExecutionState(0x80000000 | 0x00000001)
+    if len(getattr(a, "game_copies", ())) > 1:
+        return build_each(a)
+    if getattr(a, "expect_key", None):
+        copy_for_key(a, a.work)
     if a.check:
         return check(a, a.work)
     if a.update:
@@ -2616,11 +2713,14 @@ def main(a=None):
                                                     "" if previous is None else " (the last one %s)" % clock(previous)), flush=True)
     say("times", "%.0f" % total_seconds, "%.0f" % compile_seconds, "-1" if previous is None else "%.0f" % previous)
     # (after the times: they stay comparable from build to build, without a GPU's minutes that can be switched off)
+    if getattr(a, "compile_shaders", None):   # (the choice kept in the folder: the game's own preparations at a start follow it)
+        write_compile_level(out, a.compile_shaders)
+    level = compile_level(a, out)
     skipped = prepare_skipped(a)
     if skipped:
         not_prepared(skipped)
     else:
-        prepare_shaders([os.path.join(game_dir, BESIDE[0]), "--prepare-shaders"], out)
+        prepare_shaders([os.path.join(game_dir, BESIDE[0]), "--prepare-shaders", "--compile-shaders", level], out)
     say("done", out)
 
 

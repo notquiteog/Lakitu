@@ -10,8 +10,8 @@
 #define GAME_PROFILE_H
 
 /* the project, which is not game data. GAME_PROJECT_W is the same name for the Win32 wide-string calls. */
-#define GAME_PROJECT "Lakitu"
-#define GAME_PROJECT_W L"Lakitu"
+#define GAME_PROJECT "Hookshot"
+#define GAME_PROJECT_W L"Hookshot"
 
 #define GAME_PROFILE_KEY "oot"
 #define GAME_NAME "The Legend of Zelda: Ocarina of Time"
@@ -74,5 +74,8 @@
 /* the renderer's parallel replay threads (RX_VK_PARALLEL's default, handed over at run time as
    HOOKSHOT_PROFILE_VK_PARALLEL by host/hos_main.c); -1: the renderer's own default (off) */
 #define GAME_VK_PARALLEL -1
+
+/* what nn::oe::GetCurrentGraphicsScale answers in w0 (0 the full scale, 1 x0.8, 2 x0.667); -1: the host's own answer */
+#define GAME_GRAPHICS_SCALE -1
 
 #endif /* GAME_PROFILE_H */
